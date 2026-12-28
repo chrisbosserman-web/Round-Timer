@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Round Timer</title>
+<style>
+:root{color-scheme:dark;--bg:#0d0d0d;--card:#171717;--ink:#ececea;--mute:#8a8a86;--line:#2a2a2a;--accent:#3fae5a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+body{max-width:480px;margin:0 auto;padding:16px;min-height:100vh}
+h1{font-size:18px;margin:4px 0 14px;letter-spacing:.5px}
+.tabs{display:flex;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px}
+.tabs button{flex:1;border:0;background:none;color:var(--mute);font:600 14px inherit;font-family:inherit;padding:12px 4px;border-radius:9px;cursor:pointer}
+.tabs button.on{background:var(--accent);color:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 16px;margin-top:14px}
+.row{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.row label{font-size:15px}
+.step{display:flex;align-items:center;gap:10px}
+.step button{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:22px;cursor:pointer}
+.step span{min-width:64px;text-align:center;font:600 18px ui-monospace,Menlo,monospace}
+.seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;background:var(--bg);color:var(--mute);padding:10px 14px;font:600 14px inherit;font-family:inherit;cursor:pointer}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.hint{font-size:13px;color:var(--mute);margin:10px 4px 0;line-height:1.4}
+.go{display:block;width:100%;margin-top:16px;padding:18px;border:0;border-radius:14px;background:var(--accent);color:#fff;font:700 18px inherit;font-family:inherit;cursor:pointer}
+.go.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+#run{display:none;text-align:center}
+#run.show{display:block}
+#phase{font:700 22px inherit;font-family:inherit;letter-spacing:3px;margin-top:26px;color:var(--accent)}
+#time{font:700 clamp(84px,28vw,130px) ui-monospace,Menlo,monospace;line-height:1.1;margin:8px 0;color:var(--accent)}
+#round{color:var(--mute);font-size:17px}
+.bar{height:10px;background:var(--line);border-radius:6px;margin:22px 0;overflow:hidden}
+#fill{height:100%;width:0;background:var(--accent);transition:width .25s linear}
+#dot{width:22px;height:22px;border-radius:50%;background:var(--line);margin:14px auto 0;opacity:0}
+#dot.show{opacity:1}
+#dot.hit{background:var(--accent);transform:scale(1.35)}
+#dot{transition:transform .08s}
+.btns{display:flex;gap:10px}
+.btns .go{margin-top:12px}
+#fl{position:fixed;inset:0;background:var(--accent);opacity:0;pointer-events:none;transition:opacity .25s ease-out;z-index:5}
+#fl.on{opacity:.4;transition:none}
+</style></head><body>
+<div id="fl"></div>
+<h1>ROUND TIMER</h1>
+<div id="setup">
+  <div class="tabs" id="tabs">
+    <button data-m="box" class="on">Boxing</button>
+    <button data-m="tempo">Tempo</button>
+    <button data-m="std">Standard</button>
+  </div>
+  <div class="card" id="fields"></div>
+  <p class="hint" id="hint"></p>
+  <button class="go" id="start">START</button>
+</div>
+<div id="run">
+  <div id="phase">READY</div>
+  <div id="time">0:10</div>
+  <div id="round"></div>
+  <div id="dot"></div>
+  <div class="bar"><div id="fill"></div></div>
+  <div class="btns">
+    <button class="go alt" id="pause">PAUSE</button>
+    <button class="go alt" id="stop">END</button>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const cfg={
+ box:{rounds:12,work:180,rest:60,burn:30},
+ tempo:{rounds:6,work:180,rest:60,bpm:100},
+ std:{rounds:5,work:60,rest:30}
+};
+try{const s=JSON.parse(localStorage.getItem('rt')||'null');if(s)for(const k in cfg)Object.assign(cfg[k],s[k]||{})}catch(e){}
+let mode='box';
+const fmt=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+const defs={
+ rounds:['Rounds',1,50,1,v=>v],
+ work:['Round length',10,600,10,fmt],
+ rest:['Rest',0,300,5,fmt],
+ burn:['Burnout alert',0,60,5,v=>v?'last '+v+'s':'off'],
+ bpm:['Tempo (BPM)',40,220,5,v=>v]
+};
+const order={box:['rounds','work','rest','burn'],tempo:['rounds','work','rest','bpm'],std:['rounds','work','rest']};
+const hints={
+ box:'Bell every round. Screen flashes with each beep. Burnout alert fires at the chosen mark for heavy hits. Two knocks mean 10 seconds of rest left. Sound plays with an iPhone on silent; Android phones also vibrate.',
+ tempo:'Metronome clicks all round. Accent on every 4th beat. Two knocks mean 10 seconds of rest left.',
+ std:'Simple intervals for any workout. Beeps count down the last 3 seconds. Two knocks mean 10 seconds of rest left.'
+};
+function save(){try{localStorage.setItem('rt',JSON.stringify(cfg))}catch(e){}}
+function render(){
+ const c=cfg[mode];let h='';
+ order[mode].forEach(k=>{const d=defs[k];
+  h+=`<div class="row"><label>${d[0]}</label><div class="step"><button data-k="${k}" data-d="-1">−</button><span>${d[4](c[k])}</span><button data-k="${k}" data-d="1">+</button></div></div>`});
+ $('fields').innerHTML=h;$('hint').textContent=hints[mode];
+ document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));
+}
+$('tabs').onclick=e=>{const m=e.target.dataset.m;if(m){mode=m;render()}};
+$('fields').onclick=e=>{
+ const t=e.target,c=cfg[mode];
+ if(t.dataset.k){const d=defs[t.dataset.k],k=t.dataset.k;c[k]=Math.max(d[1],Math.min(d[2],c[k]+d[3]*t.dataset.d));save();render()}
+};
+render();
+
+/* audio */
+let ctx,keep;
+// Silent looping WAV: playing an <audio> element moves older iPhones into
+// "playback" mode, so Web Audio is heard with the ring/silent switch on.
+function silentWav(){
+ const n=4410,b=new Uint8Array(44+n*2),v=new DataView(b.buffer),w=(o,t)=>{for(let i=0;i<t.length;i++)b[o+i]=t.charCodeAt(i)};
+ w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+ v.setUint32(24,44100,true);v.setUint32(28,88200,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+ let s='';for(let i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return 'data:audio/wav;base64,'+btoa(s);
+}
+function unlockAudio(){
+ try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){} // Safari 17+ way
+ ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+ ctx.resume();
+ try{if(!keep){keep=new Audio(silentWav());keep.loop=true;keep.setAttribute('playsinline','')}
+  const pr=keep.play();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}
+}
+function quietAudio(){try{keep&&keep.pause()}catch(e){}}
+const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+function tone(f,dur,vol,at){
+ const t=at||ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain();
+ o.frequency.value=f;o.type='sine';o.connect(g);g.connect(ctx.destination);
+ g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+ o.start(t);o.stop(t+dur+.02);
+}
+const beep=()=>{tone(700,.12,.5);flash(110);buzz(80)};
+const bell=()=>{tone(880,1.2,.7);tone(1320,.8,.3);flash(350);buzz(500)};
+const burnAlert=()=>{[0,.15,.3].forEach(d=>{tone(1500,.1,.6,ctx.currentTime+d);setTimeout(()=>flash(80),d*1000)});buzz([100,60,100,60,100])};
+// Two wood-block knocks, like a coach's clapper: 10 seconds of rest left.
+const restWarn=()=>{[0,.18].forEach(d=>tone(520,.09,.8,ctx.currentTime+d));flash(150);buzz([200,100,200])};
+function flash(n){const e=$('fl');e.classList.add('on');setTimeout(()=>e.classList.remove('on'),n||120)}
+
+/* engine */
+let phases=[],idx=0,endAt=0,left=0,running=false,paused=false,lastSec=-1,iv,mIv,nextT=0,beat=0,wl;
+function build(){
+ const c=cfg[mode];phases=[{t:'prep',d:10,r:0}];
+ for(let r=1;r<=c.rounds;r++){phases.push({t:'work',d:c.work,r});if(c.rest&&r<c.rounds)phases.push({t:'rest',d:c.rest,r})}
+}
+const labels={prep:'GET READY',work:'WORK',rest:'REST'};
+const colors={prep:'#d4a017',work:'#3fae5a',rest:'#c0392b'};
+function begin(i,from){
+ idx=i;const p=phases[i],c=cfg[mode];
+ left=p.d*1000;endAt=(from||Date.now())+left;lastSec=-1;
+ document.body.classList.remove('burn');
+ $('phase').textContent=mode==='box'&&p.t==='work'?'ROUND '+p.r:labels[p.t];
+ document.documentElement.style.setProperty('--accent',colors[p.t]);
+ $('round').textContent=p.t==='prep'?c.rounds+' rounds':'Round '+p.r+' of '+c.rounds;
+ if(p.t==='work'){bell();startMetro()}
+ else{stopMetro();if(p.t==='rest')bell()}
+ tick();
+}
+function tick(){
+ if(!running||paused)return;
+ const p=phases[idx],c=cfg[mode];
+ const rem=Math.max(0,endAt-Date.now());
+ const sec=Math.ceil(rem/1000);
+ $('time').textContent=fmt(sec);
+ $('fill').style.width=(100-rem/(p.d*10))+'%';
+ if(sec!==lastSec){
+  lastSec=sec;
+  if(sec>=1&&sec<=3)beep();
+  if(p.t==='rest'&&sec===10&&p.d>15)restWarn();
+  if(mode==='box'&&p.t==='work'){
+   if(c.burn&&sec===c.burn&&p.d>c.burn){document.body.classList.add('burn');document.documentElement.style.setProperty('--accent','#d4a017');burnAlert()}
+   else if(sec===10&&p.d>20)beep();
+  }
+ }
+ if(rem<=0){
+  // If the phone slept through whole phases, skip them quietly.
+  let i=idx,e=endAt;const now=Date.now();
+  while(i+1<phases.length&&e+phases[i+1].d*1000<=now){i++;e+=phases[i].d*1000}
+  if(i+1<phases.length)begin(i+1,e);else finish();
+ }
+}
+function finish(){
+ stopMetro();clearInterval(iv);running=false;
+ document.body.classList.remove('burn');
+ $('phase').textContent='DONE';$('time').textContent='0:00';$('round').textContent='Workout complete';
+ $('pause').style.display='none';$('stop').textContent='BACK';
+ bell();setTimeout(()=>{bell();setTimeout(quietAudio,1500)},1300);
+ releaseWake();
+}
+function startMetro(){
+ stopMetro();
+ if(mode!=='tempo')return;
+ $('dot').classList.add('show');
+ nextT=ctx.currentTime+.1;beat=0;
+ mIv=setInterval(()=>{
+  const gap=60/cfg.tempo.bpm;
+  while(nextT<ctx.currentTime+.12){
+   const acc=beat%4===0,at=nextT;
+   tone(acc?1200:800,.05,acc?.8:.5,at);
+   setTimeout(()=>{$('dot').classList.add('hit');setTimeout(()=>$('dot').classList.remove('hit'),90)},Math.max(0,(at-ctx.currentTime)*1000));
+   nextT+=gap;beat++;
+  }
+ },25);
+}
+function stopMetro(){clearInterval(mIv);$('dot').classList.remove('show','hit')}
+async function wake(){try{wl=await navigator.wakeLock.request('screen')}catch(e){}}
+function releaseWake(){try{wl&&wl.release()}catch(e){}}
+
+$('start').onclick=()=>{
+ unlockAudio();
+ build();running=true;paused=false;
+ $('setup').style.display='none';$('run').classList.add('show');
+ $('pause').style.display='';$('pause').textContent='PAUSE';$('stop').textContent='END';
+ wake();begin(0);iv=setInterval(tick,200);
+};
+$('pause').onclick=()=>{
+ if(!running)return;
+ if(!paused){paused=true;left=Math.max(0,endAt-Date.now());stopMetro();$('pause').textContent='RESUME'}
+ else{paused=false;endAt=Date.now()+left;$('pause').textContent='PAUSE';if(mode==='tempo'&&phases[idx].t==='work')startMetro()}
+};
+$('stop').onclick=()=>{
+ running=false;paused=false;clearInterval(iv);stopMetro();releaseWake();quietAudio();
+ document.body.classList.remove('burn');
+ document.documentElement.style.setProperty('--accent','#3fae5a');
+ $('run').classList.remove('show');$('setup').style.display='';
+};
+document.addEventListener('visibilitychange',()=>{if(running&&!document.hidden){wake();unlockAudio()}});
+</script></body></html>
